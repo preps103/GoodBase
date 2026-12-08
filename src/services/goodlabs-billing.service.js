@@ -82,17 +82,15 @@ async function getEntitlements(stripe, customer, plans) {
   return entitlements;
 }
 
-async function summary(owner) {
-  const stripe = stripeClient();
+async function summary(owner, stripe = stripeClient()) {
   const plans = await loadPlans(stripe);
   const customer = stripe ? await findCustomer(owner) : null;
   const salesEnabled = Object.values(plans).some(plan => plan?.available);
   return { plans, entitlements: await getEntitlements(stripe, customer, plans), canManage: Boolean(customer), salesEnabled };
 }
 
-async function checkout(owner, plan) {
+async function checkout(owner, plan, stripe = stripeClient()) {
   if (typeof plan !== "string" || !Object.hasOwn(PLANS, plan)) throw error("Choose a GoodLabs billing plan.", 400, "GOODLABS_PLAN_INVALID");
-  const stripe = stripeClient();
   const plans = await loadPlans(stripe);
   if (!plans[plan]?.available) throw error("Checkout is not available for this plan yet.", 503, "GOODLABS_CHECKOUT_UNAVAILABLE");
 
@@ -160,10 +158,10 @@ function signLicense(owner, key) {
   return { payload, signature: sign(null, Buffer.from(payload), key).toString("base64url") };
 }
 
-async function lifetimeLicense(owner) {
+async function lifetimeLicense(owner, stripe = stripeClient()) {
   const key = licenseKey();
   if (!key) throw error("Lifetime license delivery is unavailable.", 503, "GOODLABS_LICENSE_UNAVAILABLE");
-  if (!(await summary(owner)).entitlements.lifetime) {
+  if (!(await summary(owner, stripe)).entitlements.lifetime) {
     throw error("A verified lifetime purchase is required.", 403, "GOODLABS_LICENSE_REQUIRED");
   }
   return signLicense(owner, key);
