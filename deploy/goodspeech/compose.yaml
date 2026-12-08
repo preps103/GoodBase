@@ -74,7 +74,7 @@ services:
   faster-whisper:
     build:
       context: ../../services/faster-whisper
-    image: goodos/faster-whisper:1.2.1
+    image: goodos/faster-whisper:diarization-candidate
     restart: unless-stopped
     init: true
     ports:

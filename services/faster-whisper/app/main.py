@@ -28,6 +28,9 @@ ALLOWED_SUFFIXES = {".wav", ".mp3", ".m4a", ".mp4", ".ogg", ".webm", ".aac", ".f
 
 model: WhisperModel | None = None
 model_path = ""
+live_model: WhisperModel | None = None
+LIVE_MODEL_ID = "Systran/faster-whisper-tiny"
+LIVE_MODEL_REVISION = "d90ca5fe260221311c53c58e660288d3deb8d356"
 generation_slots = asyncio.Semaphore(max(1, int(os.getenv("FASTER_WHISPER_CONCURRENCY", "1"))))
 
 
@@ -60,10 +63,15 @@ def load_model() -> tuple[WhisperModel, str]:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global model, model_path
+    global model, model_path, live_model
     configured_token()
     model, model_path = await asyncio.to_thread(load_model)
+    def load_live():
+        snapshot = snapshot_download(repo_id=LIVE_MODEL_ID, revision=LIVE_MODEL_REVISION, cache_dir=os.getenv("HF_HOME", "/var/lib/faster-whisper/models"))
+        return WhisperModel(snapshot, device="cpu", compute_type="int8", cpu_threads=2, num_workers=1)
+    live_model = await asyncio.to_thread(load_live)
     yield
+    live_model = None
     model = None
     model_path = ""
 
@@ -124,14 +132,15 @@ async def save_bounded_upload(upload: UploadFile) -> Path:
         await upload.close()
 
 
-def transcribe_track(path: Path, language: str | None, speaker: str | None = None, keyterms: list[str] | None = None) -> dict:
+def transcribe_track(path: Path, language: str | None, speaker: str | None = None, keyterms: list[str] | None = None, realtime: bool = False) -> dict:
     if model is None:
         raise RuntimeError("Faster-Whisper is not ready")
-    segments, info = model.transcribe(
+    active_model = live_model if realtime and live_model is not None else model
+    segments, info = active_model.transcribe(
         str(path),
         language=language or None,
-        beam_size=5,
-        word_timestamps=True,
+        beam_size=1 if realtime else 5,
+        word_timestamps=not realtime,
         vad_filter=True,
         condition_on_previous_text=True,
         initial_prompt=", ".join(keyterms or []) or None,
@@ -215,7 +224,7 @@ def stereo_channel_wavs(path: Path) -> list[Path]:
         raise
 
 
-def transcribe_file(path: Path, language: str | None, diarization: str = "none", keyterms: list[str] | None = None) -> dict:
+def transcribe_file(path: Path, language: str | None, diarization: str = "none", keyterms: list[str] | None = None, realtime: bool = False) -> dict:
     if diarization == "automatic":
         models = configured_models()
         if models is None:
@@ -224,7 +233,7 @@ def transcribe_file(path: Path, language: str | None, diarization: str = "none",
         result = transcribe_track(path, language, keyterms=keyterms)
         return {**label_transcript(result, turns), "keytermsApplied": keyterms or []}
     if diarization != "channels":
-        return {**transcribe_track(path, language, keyterms=keyterms), "diarization": "none", "speakers": [], "keytermsApplied": keyterms or []}
+        return {**transcribe_track(path, language, keyterms=keyterms, realtime=realtime), "diarization": "none", "speakers": [], "keytermsApplied": keyterms or []}
     channels = stereo_channel_wavs(path)
     if not channels:
         result = transcribe_track(path, language, "Speaker 1", keyterms)
@@ -261,6 +270,7 @@ async def transcriptions(
     language: Annotated[str, Form()] = "",
     diarization: Annotated[str, Form()] = "none",
     keyterms: Annotated[str, Form()] = "[]",
+    realtime: Annotated[bool, Form()] = False,
     authorization: Annotated[str | None, Header()] = None,
 ) -> dict:
     authorize(authorization)
@@ -286,7 +296,7 @@ async def transcriptions(
     path = await save_bounded_upload(file)
     try:
         async with generation_slots:
-            return await asyncio.to_thread(transcribe_file, path, normalized_language or None, normalized_diarization, normalized_keyterms)
+            return await asyncio.to_thread(transcribe_file, path, normalized_language or None, normalized_diarization, normalized_keyterms, realtime)
     except HTTPException:
         raise
     except Exception:

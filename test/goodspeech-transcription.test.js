@@ -71,7 +71,7 @@ test("GoodSpeech transcription route is private, tenant-scoped, bounded, and aud
 test("Faster-Whisper is revision-pinned, token-protected, timestamped, and ephemeral", () => {
   assert.match(worker, /MODEL_REVISION = "536b0662742c02347bc0e980a01041f333bce120"/);
   assert.match(worker, /secrets\.compare_digest/);
-  assert.match(worker, /word_timestamps=True/);
+  assert.match(worker, /word_timestamps=not realtime/);
   assert.match(worker, /vad_filter=True/);
   assert.match(worker, /MAX_UPLOAD_BYTES = 50 \* 1024 \* 1024/);
   assert.match(worker, /path\.unlink\(missing_ok=True\)/);
