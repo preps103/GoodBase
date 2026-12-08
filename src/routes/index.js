@@ -17,6 +17,7 @@ const sqlEditorRoutes = require("./sql-editor.routes");
 const databaseManagementRoutes = require("./database-management.routes");
 const voiceRoutes = require("./voice.routes");
 const goodSpeechRoutes = require("./goodspeech.routes");
+const goodLabsBillingRoutes = require("./goodlabs-billing.routes");
 const goodSpeechCollaborationRoutes = require("./goodspeech-collaboration.routes");
 const teamsRoutes = require("./teams.routes");
 const goodboostRoutes = require("./goodboost.routes");
@@ -359,6 +360,7 @@ router.use(
 );
 router.use("/api/voice", voiceRoutes);
 router.use("/api/goodspeech/v1/collaboration", goodSpeechCollaborationRoutes);
+router.use("/api/goodspeech/v1/billing", goodLabsBillingRoutes);
 router.use("/api/goodspeech/v1", goodSpeechRoutes);
 router.use("/api/teams", teamsRoutes);
 router.use("/api/fleet/v1/public", fleetPublicRoutes);
