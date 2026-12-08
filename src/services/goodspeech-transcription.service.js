@@ -36,8 +36,8 @@ function normalizeLanguage(value) {
 
 function normalizeDiarization(value) {
   const diarization = String(value || "none").trim().toLowerCase();
-  if (!["none", "channels"].includes(diarization)) {
-    throw transcriptionError("Speaker detection must be off or use separate stereo channels.");
+  if (!["none", "channels", "automatic"].includes(diarization)) {
+    throw transcriptionError("Speaker detection must be off, automatic, or use separate stereo channels.");
   }
   return diarization;
 }
@@ -125,7 +125,7 @@ function boundedResult(payload) {
     segments,
     model: String(payload.model || MODEL_ID).slice(0, 200),
     modelRevision: String(payload.modelRevision || MODEL_REVISION).slice(0, 64),
-    diarization: ["none", "single_channel", "channels"].includes(payload.diarization) ? payload.diarization : "none",
+    diarization: ["none", "single_channel", "channels", "automatic"].includes(payload.diarization) ? payload.diarization : "none",
     speakers: Array.isArray(payload.speakers) ? payload.speakers.slice(0, 8).map((speaker) => String(speaker).slice(0, 80)) : [],
     keyterms,
     entities: extractEntities(transcriptText, keyterms),

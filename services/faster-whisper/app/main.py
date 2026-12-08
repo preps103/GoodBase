@@ -12,6 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
+from .diarization import configured_models, detect_turns, label_transcript
+
 import av
 import numpy as np
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -214,6 +216,13 @@ def stereo_channel_wavs(path: Path) -> list[Path]:
 
 
 def transcribe_file(path: Path, language: str | None, diarization: str = "none", keyterms: list[str] | None = None) -> dict:
+    if diarization == "automatic":
+        models = configured_models()
+        if models is None:
+            raise HTTPException(status_code=503, detail="Automatic speaker detection is unavailable.")
+        turns = detect_turns(path, models)
+        result = transcribe_track(path, language, keyterms=keyterms)
+        return {**label_transcript(result, turns), "keytermsApplied": keyterms or []}
     if diarization != "channels":
         return {**transcribe_track(path, language, keyterms=keyterms), "diarization": "none", "speakers": [], "keytermsApplied": keyterms or []}
     channels = stereo_channel_wavs(path)
@@ -259,8 +268,8 @@ async def transcriptions(
     if normalized_language and (len(normalized_language) < 2 or len(normalized_language) > 12 or not normalized_language.replace("-", "").isalpha()):
         raise HTTPException(status_code=422, detail="Language must be an ISO language code")
     normalized_diarization = diarization.strip().lower()
-    if normalized_diarization not in {"none", "channels"}:
-        raise HTTPException(status_code=422, detail="Diarization must be none or channels")
+    if normalized_diarization not in {"none", "channels", "automatic"}:
+        raise HTTPException(status_code=422, detail="Diarization must be none, automatic, or channels")
     try:
         parsed_keyterms = json.loads(keyterms or "[]")
     except json.JSONDecodeError:
