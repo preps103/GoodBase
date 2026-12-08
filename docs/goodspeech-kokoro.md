@@ -82,3 +82,24 @@ curl --fail http://127.0.0.1:8880/health/ready
 curl --fail --cookie '<authenticated GoodBase session>' https://base.goodos.app/api/goodspeech/v1/health
 npm run test:goodspeech
 ```
+## Timed dubbing retry protection
+
+Run the existing `npm run migrate:goodspeech-usage` command before enabling
+the updated dubbing client. It also installs the cue request table.
+
+The timed dubbing client sends a stable cue key to
+`POST /api/goodspeech/v1/dubbing/speech`. GoodBase claims that key in the
+same transaction as the usage reservation. Concurrent and completed
+duplicates return HTTP 409 without reserving usage again. A confirmed
+failure releases the claim with the usage reservation.
+
+The claim stores a request hash and completion flag, without cue text or
+audio. GoodSpeech uses its opt-in audio checkpoints to reopen completed
+cues. A completed request whose response was lost before checkpointing
+cannot replay the audio through this endpoint. A request that was interrupted
+by a server crash may remain pending and requires operator reconciliation.
+
+For the optional cross-browser translation path, configure
+`GOODSPEECH_TRANSLATION_URL` with a trusted HTTPS LibreTranslate-compatible
+translation endpoint and set `GOODSPEECH_TRANSLATION_API_KEY` if required.
+GoodSpeech asks for consent before sending cue text through this path.

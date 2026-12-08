@@ -1,6 +1,7 @@
 "use strict";
 
 const { Readable, Transform } = require("node:stream");
+const { createHash } = require("node:crypto");
 const express = require("express");
 const { rateLimit } = require("express-rate-limit");
 const multer = require("multer");
@@ -728,7 +729,14 @@ router.post("/dubbing/translate", goodspeechAccess("write:goodspeech"), speechLi
   }
 });
 
-router.post("/speech", goodspeechAccess("write:goodspeech"), speechLimiter, async (req, res) => {
+router.post("/speech", goodspeechAccess("write:goodspeech"), speechLimiter, renderSpeech);
+router.post("/dubbing/speech", goodspeechAccess("write:goodspeech"), speechLimiter, renderSpeech);
+
+async function renderSpeech(req, res) {
+  const cueKey = req.path === "/dubbing/speech" ? req.body?.cueRequestKey : undefined;
+  if (req.path === "/dubbing/speech" && (typeof cueKey !== "string" || !/^[a-f0-9]{64}$/.test(cueKey))) {
+    return res.status(400).json({ code: "GOODSPEECH_CUE_KEY_INVALID", message: "Invalid dubbing cue key." });
+  }
   res.set("Cache-Control", "no-store, max-age=0");
   res.set("Pragma", "no-cache");
 
@@ -757,12 +765,16 @@ router.post("/speech", goodspeechAccess("write:goodspeech"), speechLimiter, asyn
       userId: req.user.id,
       context: req.tenantContext,
       characters: validation.value.text.length,
+      cueRequest: cueKey ? {
+        key: cueKey,
+        hash: createHash("sha256").update(JSON.stringify(request.body)).digest("hex"),
+      } : undefined,
     });
   } catch (error) {
     return res.status(error.statusCode || 500).json({
       success: false,
       code: error.code || "GOODSPEECH_USAGE_UNAVAILABLE",
-      message: error.statusCode === 429 ? error.message : "GoodSpeech usage is temporarily unavailable.",
+      message: [409, 429].includes(error.statusCode) ? error.message : "GoodSpeech usage is temporarily unavailable.",
       usage: error.statusCode === 429 ? { metric: error.metric, current: error.current, limit: error.limit } : undefined,
     });
   }
@@ -870,7 +882,7 @@ router.post("/speech", goodspeechAccess("write:goodspeech"), speechLimiter, asyn
   } finally {
     clearTimeout(timeout);
   }
-});
+}
 
 router.post("/speech/stream", goodspeechAccess("write:goodspeech"), speechLimiter, async (req, res) => {
   res.set("Cache-Control", "no-store, max-age=0");

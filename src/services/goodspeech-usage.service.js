@@ -186,7 +186,7 @@ async function getUsage({ userId, context }) {
   return usageSnapshot(result.rows[0], configuredLimits, bounds, preferences.warningPercent);
 }
 
-async function reserveUsage({ userId, context, characters }) {
+async function reserveUsage({ userId, context, characters, cueRequest }) {
   const quantity = Number(characters);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 2_000) {
     throw Object.assign(new Error("A valid synthesis character count is required."), {
@@ -202,6 +202,28 @@ async function reserveUsage({ userId, context, characters }) {
   const client = await database.pool.connect();
   try {
     await client.query("BEGIN");
+    if (cueRequest) {
+      const values = [currentScope.organizationId, userId, cueRequest.key];
+      const claimed = await client.query(
+        `INSERT INTO goodspeech_cue_requests (organization_id, user_id, request_key, request_hash)
+         VALUES ($1,$2::uuid,$3,$4) ON CONFLICT DO NOTHING RETURNING request_key`,
+        [...values, cueRequest.hash],
+      );
+      if (!claimed.rows.length) {
+        const existing = await client.query(
+          `SELECT request_hash, completed FROM goodspeech_cue_requests
+           WHERE organization_id = $1 AND user_id = $2::uuid AND request_key = $3`, values,
+        );
+        const row = existing.rows[0];
+        const mismatch = row?.request_hash !== cueRequest.hash;
+        throw Object.assign(new Error(mismatch ? "This cue request key belongs to different speech."
+          : row.completed ? "This cue was already rendered. GoodBase did not reserve usage again."
+          : "This cue request is still pending. GoodBase did not reserve usage again."), {
+          statusCode: 409,
+          code: mismatch ? "GOODSPEECH_CUE_CONFLICT" : row.completed ? "GOODSPEECH_CUE_COMPLETED" : "GOODSPEECH_CUE_PENDING",
+        });
+      }
+    }
     await client.query(
       `INSERT INTO goodspeech_monthly_usage (
          organization_id, project_id, environment_id, user_id, period_start, period_end,
@@ -245,6 +267,7 @@ async function reserveUsage({ userId, context, characters }) {
     await client.query("COMMIT");
     return {
       reservationId: `gsr_${crypto.randomUUID().replace(/-/g, "")}`,
+      cueRequestKey: cueRequest?.key,
       characters: quantity,
       warningPercent: preferences.warningPercent,
       scope: currentScope,
@@ -267,6 +290,18 @@ async function finishUsage({ userId, reservation, audioBytes, latencyMs, firstBy
   const client = await database.pool.connect();
   try {
     await client.query("BEGIN");
+    if (reservation.cueRequestKey) {
+      const claim = await client.query(success
+        ? `UPDATE goodspeech_cue_requests SET completed = true
+           WHERE organization_id = $1 AND user_id = $2::uuid AND request_key = $3 AND completed = false RETURNING request_key`
+        : `DELETE FROM goodspeech_cue_requests
+           WHERE organization_id = $1 AND user_id = $2::uuid AND request_key = $3 AND completed = false RETURNING request_key`,
+      [organizationId, userId, reservation.cueRequestKey]);
+      if (!claim.rows.length) {
+        await client.query("ROLLBACK");
+        return null;
+      }
+    }
     const updated = success
       ? await client.query(
         `UPDATE goodspeech_monthly_usage

@@ -33,6 +33,32 @@ const transcriptionRoutes = require("../src/routes/goodspeech-transcription.rout
 const transcriptionService = require("../src/services/goodspeech-transcription.service");
 const qualityService = require("../src/services/goodspeech-quality.service");
 
+test("GoodSpeech refuses duplicate cue reservations before updating usage", async (t) => {
+  const database = require("../src/config/database");
+  const key = "a".repeat(64);
+  const hash = "b".repeat(64);
+  const statements = [];
+  t.mock.method(database, "query", async () => ({ rows: [] }));
+  t.mock.method(database.pool, "connect", async () => ({
+    async query(sql) {
+      statements.push(sql);
+      if (sql.includes("SELECT request_hash")) return { rows: [{ request_hash: hash, completed: true }] };
+      return { rows: [] };
+    },
+    release() {},
+  }));
+  const call = (requestHash) => usageService.reserveUsage({
+    userId: "00000000-0000-0000-0000-000000000001",
+    context: { organizationId: "test" },
+    characters: 12,
+    cueRequest: { key, hash: requestHash },
+  });
+  await assert.rejects(call(hash), { statusCode: 409, code: "GOODSPEECH_CUE_COMPLETED" });
+  await assert.rejects(call("c".repeat(64)), { statusCode: 409, code: "GOODSPEECH_CUE_CONFLICT" });
+  assert.equal(statements.filter((sql) => sql === "ROLLBACK").length, 2);
+  assert.equal(statements.some((sql) => sql.includes("goodspeech_monthly_usage")), false);
+});
+
 test("GoodSpeech translation preserves cue count and rejects an incomplete provider result", async (t) => {
   const router = require("../src/routes/goodspeech.routes");
   const route = router.stack.find((layer) => layer.route?.path === "/dubbing/translate").route;

@@ -7,6 +7,7 @@ const env = require("../src/config/env");
 
 const MIGRATION_NAME = "20261003_goodspeech_usage.sql";
 const MIGRATION_PATH = path.join(__dirname, "..", "migrations", MIGRATION_NAME);
+const CUE_MIGRATION_PATH = path.join(__dirname, "..", "migrations", "20261207_goodspeech_cue_requests.sql");
 const LOCK_NAME = "goodbase:migration:goodspeech-usage";
 
 async function installed(client) {
@@ -26,6 +27,7 @@ async function main() {
     locked = true;
     const before = await installed(client);
     if (!before) await client.query(sql);
+    await client.query(fs.readFileSync(CUE_MIGRATION_PATH, "utf8"));
     if (!(await installed(client))) throw new Error("GoodSpeech usage schema was not installed completely.");
     console.log(JSON.stringify({ migration: MIGRATION_NAME, status: before ? "verified" : "applied" }));
   } finally {
