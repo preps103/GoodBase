@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - "phase14/**"
+      - "agent/goodlabs-lifetime-billing"
 
 permissions:
   contents: read
@@ -19,6 +20,20 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      billing_postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: goodlabs_test
+          POSTGRES_PASSWORD: goodlabs_test
+          POSTGRES_DB: goodlabs_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U goodlabs_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Check out source
@@ -40,6 +55,9 @@ jobs:
         run: npm run check:openapi
 
       - name: Run automated tests
+        shell: bash
+        env:
+          GOODLABS_TEST_DATABASE_URL: postgresql://goodlabs_test:goodlabs_test@127.0.0.1:${{ job.services.billing_postgres.ports[5432] }}/goodlabs_test
         run: npm test 2>&1 | tee goodbase-tests.tap
 
       - name: Run security gate
