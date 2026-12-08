@@ -700,9 +700,15 @@ router.post("/dubbing/translate", goodspeechAccess("write:goodspeech"), speechLi
     return res.status(400).json({ message: "Provide up to eight timed cues and valid language codes." });
   }
   let endpoint;
+  const argos = process.env.GOODSPEECH_TRANSLATION_ENGINE === "argos";
+  const token = process.env.GOODSPEECH_TRANSLATION_API_KEY;
   try {
     endpoint = new URL(process.env.GOODSPEECH_TRANSLATION_URL || "");
-    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("Invalid endpoint");
+    const localArgos = argos && endpoint.origin === "http://127.0.0.1:8883" &&
+      endpoint.pathname === "/v1/translate" && !endpoint.search && !endpoint.hash;
+    if ((!localArgos && endpoint.protocol !== "https:") || endpoint.username || endpoint.password || (argos && !token)) {
+      throw new Error("Invalid endpoint");
+    }
   } catch {
     return res.status(503).json({ message: "GoodBase translation is not configured." });
   }
@@ -711,14 +717,18 @@ router.post("/dubbing/translate", goodspeechAccess("write:goodspeech"), speechLi
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(30_000),
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify({
+      headers: {
+        Accept: "application/json", "Content-Type": "application/json",
+        ...(argos ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(argos ? { texts: cues, source, target } : {
         q: cues, source, target, format: "text",
-        ...(process.env.GOODSPEECH_TRANSLATION_API_KEY ? { api_key: process.env.GOODSPEECH_TRANSLATION_API_KEY } : {}),
+        ...(token ? { api_key: token } : {}),
       }),
     });
     if (!response.ok) throw new Error("Translation rejected");
-    const result = JSON.parse((await readAudioBytes(response, 128_000)).toString("utf8")).translatedText;
+    const payload = JSON.parse((await readAudioBytes(response, 128_000)).toString("utf8"));
+    const result = argos ? payload.translations : payload.translatedText;
     if (!Array.isArray(result) || result.length !== cues.length ||
         result.some((cue) => typeof cue !== "string" || !cue.trim() || cue.length > MAX_TEXT_LENGTH)) {
       throw new Error("Invalid translation");
