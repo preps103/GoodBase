@@ -171,13 +171,16 @@ async function checkHealth({ fetchFn = global.fetch, timeoutMs = 5_000 } = {}) {
       await response.body?.cancel?.().catch(() => {});
       throw new Error("not ready");
     }
-    const payload = await response.json().catch(() => ({}));
+    const payload = await response.json();
+    if (payload?.status !== "ready" || payload.engine !== "goodmotion-open" || typeof payload.model !== "string" || !payload.model.trim()) {
+      throw new Error("Invalid worker readiness response");
+    }
     return {
       ready: true,
       code: "GOODSPEECH_VIDEO_READY",
       message: "GoodMotion open video generation is ready.",
-      engine: payload.engine || "goodmotion-open",
-      model: payload.model || null,
+      engine: payload.engine,
+      model: payload.model,
     };
   } catch {
     return {

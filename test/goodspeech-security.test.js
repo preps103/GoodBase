@@ -248,6 +248,15 @@ test("GoodSpeech reports the GoodMotion worker honestly", async () => {
     });
     assert.equal(health.ready, true);
     assert.equal(health.engine, "goodmotion-open");
+    for (const reply of [
+      () => new Response("<html>GPU host login</html>", { status: 200 }),
+      () => Response.json({ status: "starting", engine: "goodmotion-open", model: "Wan-AI/Wan2.1-T2V-1.3B" }),
+      () => Response.json({ status: "ready", engine: "other", model: "unrelated" }),
+    ]) {
+      const invalid = await videoService.checkHealth({ fetchFn: async () => reply() });
+      assert.equal(invalid.ready, false);
+    }
+
   } finally {
     if (originalUrl === undefined) delete process.env.GOODMOTION_VIDEO_URL;
     else process.env.GOODMOTION_VIDEO_URL = originalUrl;
