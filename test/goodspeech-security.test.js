@@ -33,6 +33,39 @@ const transcriptionRoutes = require("../src/routes/goodspeech-transcription.rout
 const transcriptionService = require("../src/services/goodspeech-transcription.service");
 const qualityService = require("../src/services/goodspeech-quality.service");
 
+test("GoodSpeech translation preserves cue count and rejects an incomplete provider result", async (t) => {
+  const router = require("../src/routes/goodspeech.routes");
+  const route = router.stack.find((layer) => layer.route?.path === "/dubbing/translate").route;
+  const handler = route.stack.at(-1).handle;
+  const original = process.env.GOODSPEECH_TRANSLATION_URL;
+  process.env.GOODSPEECH_TRANSLATION_URL = "https://translator.example/translate";
+  t.after(() => {
+    if (original === undefined) delete process.env.GOODSPEECH_TRANSLATION_URL;
+    else process.env.GOODSPEECH_TRANSLATION_URL = original;
+  });
+  const request = { body: { source: "en", target: "es", cues: ["One", "Two"] } };
+  let translatedText = ["Uno", "Dos"];
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.deepEqual(JSON.parse(options.body).q, request.body.cues);
+    assert.equal(options.redirect, "error");
+    return Response.json({ translatedText });
+  });
+  const response = {
+    code: 200,
+    set() {},
+    status(code) { this.code = code; return this; },
+    json(body) { this.body = body; },
+  };
+  await handler(request, response);
+  assert.deepEqual(response.body.data.cues, ["Uno", "Dos"]);
+  translatedText = ["Uno"];
+  await handler(request, response);
+  assert.equal(response.code, 502);
+  await handler({ body: { ...request.body, cues: Array(9).fill("One") } }, response);
+  assert.equal(response.code, 400);
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
+
 test("GoodSpeech rejects missing and oversized scripts", () => {
   assert.equal(validatePayload({}).error, "Text is required.");
   assert.equal(validatePayload({ text: "x".repeat(2001) }).status, 413);

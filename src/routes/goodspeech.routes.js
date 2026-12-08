@@ -414,7 +414,7 @@ async function checkKokoroHealth({
   }
 }
 
-async function readAudioBytes(response) {
+async function readAudioBytes(response, maxBytes = MAX_AUDIO_BYTES) {
   if (!response.body) {
     throw Object.assign(new Error("Speech provider returned no audio."), { status: 502 });
   }
@@ -426,7 +426,7 @@ async function readAudioBytes(response) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_AUDIO_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel();
         throw Object.assign(new Error("Speech provider returned oversized audio."), { status: 502 });
       }
@@ -685,6 +685,46 @@ router.get("/video/jobs/:jobId/content", authRequired, async (req, res) => {
     return Readable.fromWeb(upstream.body).pipe(res);
   } catch (error) {
     return sendVideoError(res, error);
+  }
+});
+
+router.post("/dubbing/translate", goodspeechAccess("write:goodspeech"), speechLimiter, async (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const { cues, source, target } = req.body || {};
+  const language = /^[a-z]{2,3}$/;
+  if (typeof source !== "string" || typeof target !== "string" ||
+      !language.test(source) || !language.test(target) ||
+      !Array.isArray(cues) || cues.length < 1 || cues.length > 8 ||
+      cues.some((cue) => typeof cue !== "string" || !cue.trim() || cue.length > MAX_TEXT_LENGTH)) {
+    return res.status(400).json({ message: "Provide up to eight timed cues and valid language codes." });
+  }
+  let endpoint;
+  try {
+    endpoint = new URL(process.env.GOODSPEECH_TRANSLATION_URL || "");
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password) throw new Error("Invalid endpoint");
+  } catch {
+    return res.status(503).json({ message: "GoodBase translation is not configured." });
+  }
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        q: cues, source, target, format: "text",
+        ...(process.env.GOODSPEECH_TRANSLATION_API_KEY ? { api_key: process.env.GOODSPEECH_TRANSLATION_API_KEY } : {}),
+      }),
+    });
+    if (!response.ok) throw new Error("Translation rejected");
+    const result = JSON.parse((await readAudioBytes(response, 128_000)).toString("utf8")).translatedText;
+    if (!Array.isArray(result) || result.length !== cues.length ||
+        result.some((cue) => typeof cue !== "string" || !cue.trim() || cue.length > MAX_TEXT_LENGTH)) {
+      throw new Error("Invalid translation");
+    }
+    return res.json({ data: { cues: result } });
+  } catch {
+    return res.status(502).json({ message: "GoodBase could not translate these cues. Your draft was unchanged." });
   }
 });
 
