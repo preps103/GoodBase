@@ -42,11 +42,12 @@ test("GoodSpeech refuses duplicate cue reservations before updating usage", asyn
   t.mock.method(database.pool, "connect", async () => ({
     async query(sql) {
       statements.push(sql);
-      if (sql.includes("SELECT request_hash")) return { rows: [{ request_hash: hash, completed: true }] };
+      if (sql.includes("SELECT cue.request_hash")) return { rows: [{ request_hash: hash, completed: true, replay_audio: replay }] };
       return { rows: [] };
     },
     release() {},
   }));
+  let replay = null;
   const call = (requestHash) => usageService.reserveUsage({
     userId: "00000000-0000-0000-0000-000000000001",
     context: { organizationId: "test" },
@@ -55,6 +56,8 @@ test("GoodSpeech refuses duplicate cue reservations before updating usage", asyn
   });
   await assert.rejects(call(hash), { statusCode: 409, code: "GOODSPEECH_CUE_COMPLETED" });
   await assert.rejects(call("c".repeat(64)), { statusCode: 409, code: "GOODSPEECH_CUE_CONFLICT" });
+  replay = Buffer.from("completed audio");
+  assert.deepEqual(await call(hash), { replayAudio: replay });
   assert.equal(statements.filter((sql) => sql === "ROLLBACK").length, 2);
   assert.equal(statements.some((sql) => sql.includes("goodspeech_monthly_usage")), false);
 });
@@ -90,6 +93,37 @@ test("GoodSpeech translation preserves cue count and rejects an incomplete provi
   await handler({ body: { ...request.body, cues: Array(9).fill("One") } }, response);
   assert.equal(response.code, 400);
   assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test("cue audio is committed with usage only when the locked privacy policy allows it", async (t) => {
+  const database = require("../src/config/database");
+  let zeroRetention = false;
+  const statements = [];
+  t.mock.method(database.pool, "connect", async () => ({
+    async query(sql, values) {
+      statements.push({ sql, values });
+      if (sql.includes("FOR SHARE")) return { rows: [{ zero_retention: zeroRetention, generation_retention_days: 7 }] };
+      return { rows: [{}] };
+    },
+    release() {},
+  }));
+  const replayAudio = Buffer.from("audio");
+  for (const privateMode of [false, true]) {
+    zeroRetention = privateMode;
+    statements.length = 0;
+    await usageService.finishUsage({
+      userId: "00000000-0000-0000-0000-000000000001",
+      reservation: {
+        scope: { organizationId: "test" }, period: { start: "2026-12-01", end: "2027-01-01" },
+        cueRequestKey: "a".repeat(64), reservationId: "test", characters: 5,
+      },
+      replayAudio, audioBytes: replayAudio.length, success: true,
+    });
+    assert.equal(statements[0].sql, "BEGIN");
+    assert.equal(statements.at(-1).sql, "COMMIT");
+    assert.equal(statements.find(({ sql }) => sql.includes("SET completed")).values[3], privateMode ? null : replayAudio);
+    assert.equal(statements.filter(({ sql }) => sql.includes("INSERT INTO backend_meter_events")).length, 1);
+  }
 });
 
 test("GoodSpeech rejects missing and oversized scripts", () => {

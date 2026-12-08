@@ -93,11 +93,13 @@ same transaction as the usage reservation. Concurrent and completed
 duplicates return HTTP 409 without reserving usage again. A confirmed
 failure releases the claim with the usage reservation.
 
-The claim stores a request hash and completion flag, without cue text or
-audio. GoodSpeech uses its opt-in audio checkpoints to reopen completed
-cues. A completed request whose response was lost before checkpointing
-cannot replay the audio through this endpoint. A request that was interrupted
-by a server crash may remain pending and requires operator reconciliation.
+The claim stores a request hash and completion flag. When the user opts in
+to saving cue audio and their retention policy allows it, completion also
+stores a replay copy for 15 minutes in the usage transaction. A retry can
+recover that audio without rerendering or reserving more usage. Expired
+copies are cleared by retention cleanup, and a privacy purge clears them
+immediately. A server crash before completion may leave a pending claim
+that requires operator reconciliation.
 
 For the optional cross-browser translation path, configure
 `GOODSPEECH_TRANSLATION_URL` with a trusted HTTPS LibreTranslate-compatible

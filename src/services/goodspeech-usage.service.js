@@ -211,11 +211,20 @@ async function reserveUsage({ userId, context, characters, cueRequest }) {
       );
       if (!claimed.rows.length) {
         const existing = await client.query(
-          `SELECT request_hash, completed FROM goodspeech_cue_requests
-           WHERE organization_id = $1 AND user_id = $2::uuid AND request_key = $3`, values,
+          `SELECT cue.request_hash, cue.completed,
+                  CASE WHEN cue.replay_until > NOW() AND NOT privacy.zero_retention
+                       AND privacy.generation_retention_days > 0 THEN cue.replay_audio END AS replay_audio
+           FROM goodspeech_cue_requests cue
+           LEFT JOIN goodspeech_privacy_settings privacy
+             ON privacy.organization_id = cue.organization_id AND privacy.owner_user_id = cue.user_id
+           WHERE cue.organization_id = $1 AND cue.user_id = $2::uuid AND cue.request_key = $3`, values,
         );
         const row = existing.rows[0];
         const mismatch = row?.request_hash !== cueRequest.hash;
+        if (!mismatch && row.completed && row.replay_audio?.length) {
+          await client.query("COMMIT");
+          return { replayAudio: row.replay_audio };
+        }
         throw Object.assign(new Error(mismatch ? "This cue request key belongs to different speech."
           : row.completed ? "This cue was already rendered. GoodBase did not reserve usage again."
           : "This cue request is still pending. GoodBase did not reserve usage again."), {
@@ -282,7 +291,7 @@ async function reserveUsage({ userId, context, characters, cueRequest }) {
   }
 }
 
-async function finishUsage({ userId, reservation, audioBytes, latencyMs, firstByteMs, success, request }) {
+async function finishUsage({ userId, reservation, audioBytes, latencyMs, firstByteMs, success, request, replayAudio }) {
   const bytes = Math.max(0, Math.round(Number(audioBytes) || 0));
   const latency = Math.max(0, Math.round(Number(latencyMs) || 0));
   const firstAudio = Math.max(0, Math.round(Number(firstByteMs) || latency));
@@ -291,12 +300,23 @@ async function finishUsage({ userId, reservation, audioBytes, latencyMs, firstBy
   try {
     await client.query("BEGIN");
     if (reservation.cueRequestKey) {
+      const values = [organizationId, userId, reservation.cueRequestKey];
+      let retainedAudio = null;
+      if (success && replayAudio?.length) {
+        const privacy = await client.query(
+          `SELECT zero_retention, generation_retention_days FROM goodspeech_privacy_settings
+           WHERE organization_id = $1 AND owner_user_id = $2::uuid FOR SHARE`, values.slice(0, 2),
+        );
+        const policy = privacy.rows[0];
+        if (policy && !policy.zero_retention && Number(policy.generation_retention_days) > 0) retainedAudio = replayAudio;
+      }
       const claim = await client.query(success
-        ? `UPDATE goodspeech_cue_requests SET completed = true
+        ? `UPDATE goodspeech_cue_requests SET completed = true, replay_audio = $4::bytea,
+             replay_until = CASE WHEN $4::bytea IS NOT NULL THEN NOW() + INTERVAL '15 minutes' END
            WHERE organization_id = $1 AND user_id = $2::uuid AND request_key = $3 AND completed = false RETURNING request_key`
         : `DELETE FROM goodspeech_cue_requests
            WHERE organization_id = $1 AND user_id = $2::uuid AND request_key = $3 AND completed = false RETURNING request_key`,
-      [organizationId, userId, reservation.cueRequestKey]);
+      success ? [...values, retainedAudio] : values);
       if (!claim.rows.length) {
         await client.query("ROLLBACK");
         return null;

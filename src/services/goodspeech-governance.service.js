@@ -140,6 +140,11 @@ async function purgeStudioRows(rows, reason) {
 
 async function purgeUserContent({ context, userId }) {
   const current = scope(context);
+  await database.query(
+    `UPDATE goodspeech_cue_requests SET replay_audio=NULL, replay_until=NULL
+     WHERE organization_id=$1 AND user_id=$2::uuid AND replay_until IS NOT NULL`,
+    [current.organizationId, userId],
+  );
   let purgedHistoryCount = 0;
   while (true) {
     const history = await database.query(
@@ -229,6 +234,9 @@ async function updatePrivacySettings({ payload = {}, context, userId }) {
 async function purgeExpiredContent(limit = 25, now = Date.now()) {
   if (now - lastCleanupAt < CLEANUP_INTERVAL_MS) return [];
   lastCleanupAt = now;
+  await database.query(
+    `UPDATE goodspeech_cue_requests SET replay_audio=NULL, replay_until=NULL WHERE replay_until <= NOW()`,
+  );
   const boundedLimit = Math.max(1, Math.min(100, Number(limit) || 25));
   const expired = await database.query(
     `SELECT history.id AS history_id, history.owner_user_id, asset.id AS asset_id, asset.storage_file_id

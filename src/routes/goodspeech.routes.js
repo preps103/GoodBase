@@ -733,6 +733,7 @@ router.post("/speech", goodspeechAccess("write:goodspeech"), speechLimiter, rend
 router.post("/dubbing/speech", goodspeechAccess("write:goodspeech"), speechLimiter, renderSpeech);
 
 async function renderSpeech(req, res) {
+  res.set("Cache-Control", "no-store");
   const cueKey = req.path === "/dubbing/speech" ? req.body?.cueRequestKey : undefined;
   if (req.path === "/dubbing/speech" && (typeof cueKey !== "string" || !/^[a-f0-9]{64}$/.test(cueKey))) {
     return res.status(400).json({ code: "GOODSPEECH_CUE_KEY_INVALID", message: "Invalid dubbing cue key." });
@@ -778,6 +779,12 @@ async function renderSpeech(req, res) {
       usage: error.statusCode === 429 ? { metric: error.metric, current: error.current, limit: error.limit } : undefined,
     });
   }
+  if (reservation.replayAudio) {
+    return res.json({
+      success: true,
+      data: { audioBase64: reservation.replayAudio.toString("base64"), mimeType: "audio/wav", sampleRate: 24000, channels: 1 },
+    });
+  }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
   const started = Date.now();
@@ -814,6 +821,7 @@ async function renderSpeech(req, res) {
       audioBytes: audioBytes.length,
       latencyMs: Date.now() - started,
       success: true,
+      replayAudio: cueKey && req.body?.allowCueReplay === true ? audioBytes : undefined,
       request: req,
     });
 
