@@ -143,7 +143,7 @@ async function registrationOptions(user) {
     userName: user.email,
     userDisplayName: user.displayName || user.email,
     attestationType: "none",
-    supportedAlgorithmIDs: [-7, -257],
+    supportedAlgorithmIDs: [-8, -7, -257],
     excludeCredentials: existing.map((credential) => ({
       id: credential.credential_id,
       transports: credential.transports_json || [],
