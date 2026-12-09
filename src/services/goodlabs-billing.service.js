@@ -167,4 +167,13 @@ async function lifetimeLicense(owner, stripe = stripeClient()) {
   return signLicense(owner, key);
 }
 
-module.exports = { summary, checkout, portal, lifetimeLicense, signLicense, getEntitlements, validPrice };
+async function hasStorageEntitlement(owner) {
+  const stripe = stripeClient();
+  if (!stripe) return false;
+  const customer = await findCustomer(owner);
+  if (!customer) return false;
+  const plans = await loadPlans(stripe);
+  return (await getEntitlements(stripe, customer, { storage: plans.storage })).storage;
+}
+
+module.exports = { hasStorageEntitlement, summary, checkout, portal, lifetimeLicense, signLicense, getEntitlements, validPrice };
