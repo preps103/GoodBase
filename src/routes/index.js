@@ -199,6 +199,11 @@ router.get("/voice.html", (req, res) => {
   res.sendFile(path.join(__dirname, "../public/voice.html"));
 });
 
+// Canonical account-level passkey enrollment and sign-in.
+for (const [url, file, type] of [["/passkeys", "passkeys.html", "html"], ["/passkeys.js", "passkeys.js", "application/javascript"], ["/passkeys.css", "passkeys.css", "text/css"]]) {
+  router.get(url, (req, res) => { res.set("Cache-Control", "no-store"); res.type(type); res.sendFile(path.join(__dirname, "../public/", file)); });
+}
+
 router.get("/console", (req, res) => {
   res.sendFile(require("path").join(__dirname, "../public/console.html"));
 });
