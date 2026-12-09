@@ -153,7 +153,6 @@ async function registrationOptions(user) {
       residentKey: "required",
       userVerification: "required",
     },
-    preferredAuthenticatorType: "localDevice",
   });
   const challengeId = await createChallenge({
     userId: user.id,
@@ -215,10 +214,8 @@ async function authenticationOptions() {
   const { generateAuthenticationOptions } = await webAuthn();
   const options = await generateAuthenticationOptions({
     rpID: RP_ID,
-    allowCredentials: [],
     userVerification: "required",
   });
-  options.hints = ["client-device"];
   const challengeId = await createChallenge({
     purpose: "authentication",
     challenge: options.challenge,
