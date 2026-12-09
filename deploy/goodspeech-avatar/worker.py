@@ -80,9 +80,13 @@ def parse_form(content_type, body):
 
 def command(args, seconds, cwd=None, capture=False):
     # Never persist subprocess diagnostics: decoder errors can carry user metadata.
+    child_env = {key: os.environ[key] for key in (
+        "PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES", "XDG_CACHE_HOME"
+    ) if key in os.environ}
+    child_env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1")
     with tempfile.TemporaryFile() as output:
         with subprocess.Popen(args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output if capture else subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, start_new_session=True) as child:
+                              stderr=subprocess.DEVNULL, start_new_session=True, env=child_env) as child:
             try:
                 if child.wait(timeout=seconds) != 0:
                     raise RuntimeError("engine failed")
